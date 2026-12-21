@@ -345,10 +345,10 @@ test("download parameters follow the existing /download contract", () => {
 });
 
 test("gallery label shows the real page count and drops it when unknown", () => {
-  assert.equal(galleryLabel(5), "⬇ Save gallery · 5");
-  assert.equal(galleryLabel(1), "⬇ Save gallery · 1");
-  assert.equal(galleryLabel("12"), "⬇ Save gallery · 12");
-  for (const none of [0, -3, NaN, null, undefined, "x"]) assert.equal(galleryLabel(none), "⬇ Save gallery", String(none));
+  assert.equal(galleryLabel(5), "Save gallery · 5");
+  assert.equal(galleryLabel(1), "Save gallery · 1");
+  assert.equal(galleryLabel("12"), "Save gallery · 12");
+  for (const none of [0, -3, NaN, null, undefined, "x"]) assert.equal(galleryLabel(none), "Save gallery", String(none));
 });
 
 test("progress text only reports measured numbers", () => {

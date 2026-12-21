@@ -396,6 +396,12 @@ async function badgeReport(page) {
     const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
     return {
       text: badge.textContent,
+      ariaLabel: badge.getAttribute('aria-label') || '',
+      title: badge.getAttribute('title') || '',
+      action: badge.dataset.nobsdlAction || '',
+      kind: badge.dataset.nobsdlKind || '',
+      count: badge.dataset.nobsdlCount || '',
+      hasSvg: Boolean(badge.querySelector('svg')),
       width: Math.round(box.width),
       height: Math.round(box.height),
       inside: Boolean(media) && box.left >= area.left - 2 && box.top >= area.top - 2
@@ -407,7 +413,7 @@ async function badgeReport(page) {
   }));
 }
 
-const badgesOk = (report) => report.length > 0 && report.every((b) => b.width > 40 && b.height > 0 && b.inside && b.topmost && !b.inAd);
+const badgesOk = (report) => report.length > 0 && report.every((b) => b.width >= 24 && b.width <= 60 && b.height >= 24 && b.height <= 40 && b.hasSvg && b.inside && b.topmost && !b.inAd);
 
 async function main() {
   const browser = process.env.BROWSER === 'firefox'
@@ -422,7 +428,12 @@ async function main() {
     await inject(page, true);
     const badges = page.locator('.nobsdl-reddit-badge');
     check('image: one Save image badge is added', (await badges.count()) === 1, await badges.count());
-    check('image: the badge names the action', (await badges.first().textContent()) === '⬇ Save image');
+    check('image: the badge is a compact icon labelled Save image', (await badges.first().textContent()) === ''
+      && (await badges.first().getAttribute('aria-label')) === 'Save image with NoBsDL'
+      && (await badges.first().getAttribute('title')) === 'Save image · NoBsDL'
+      && (await badges.first().locator('svg').count()) === 1);
+    const imgBox = await badges.first().boundingBox();
+    check('image: the badge stays compact (<= 36px wide)', Boolean(imgBox && imgBox.width >= 24 && imgBox.width <= 36 && imgBox.height >= 24 && imgBox.height <= 36), imgBox);
     await page.evaluate(() => document.body.append(document.createElement('div')));
     await page.waitForTimeout(500);
     check('image: rescans never duplicate the badge', (await badges.count()) === 1, await badges.count());
@@ -431,6 +442,15 @@ async function main() {
     const downloadPromise = page.waitForEvent('download');
     await badges.first().click();
     const download = await downloadPromise;
+    await page.waitForFunction(() => {
+      const badge = document.querySelector('.nobsdl-reddit-badge');
+      return badge && badge.dataset.nobsdlState === 'saved';
+    }, null, {timeout: 5000});
+    const savedBox = await badges.first().boundingBox();
+    check('image: saved state shows a checkmark icon without expanding',
+      (await badges.first().locator('svg path').count()) === 1
+      && (await badges.first().textContent()) === ''
+      && Boolean(savedBox && savedBox.width <= 36), savedBox);
     const sent = await gmRequests(page);
     check('image: the browser saves the original full-size file', download.suggestedFilename() === 'Fixture Image Post.jpg', download.suggestedFilename());
     check('image: i.redd.it is the only image request', JSON.stringify(sent) === JSON.stringify(['https://i.redd.it/imgone.jpg']), sent);
@@ -453,7 +473,10 @@ async function main() {
     await page.goto(GALLERY_URL);
     await inject(page, true);
     const badges = page.locator('.nobsdl-reddit-badge');
-    check('gallery: one gallery badge counts the real pages', (await badges.count()) === 1 && (await badges.first().textContent()) === '⬇ Save gallery · 3', await badges.allTextContents());
+    check('gallery: one gallery badge counts the real pages', (await badges.count()) === 1
+      && (await badges.first().textContent()) === '3'
+      && (await badges.first().getAttribute('aria-label')) === 'Save gallery · 3 with NoBsDL'
+      && (await badges.first().getAttribute('data-nobsdl-count')) === '3', await badges.first().getAttribute('aria-label'));
     check('gallery: the post image does not also get a still-image badge', (await badges.count()) === 1);
 
     await badges.first().click();
@@ -519,7 +542,10 @@ async function main() {
     await page.goto(VIDEO_URL);
     await inject(page, true);
     const badges = page.locator('.nobsdl-reddit-badge');
-    check('video: one video badge is added', (await badges.count()) === 1 && (await badges.first().textContent()) === '⬇ Download video', await badges.allTextContents());
+    check('video: one video badge is added', (await badges.count()) === 1
+      && (await badges.first().textContent()) === ''
+      && (await badges.first().getAttribute('aria-label')) === 'Download video with NoBsDL'
+      && (await badges.first().locator('svg').count()) === 1, await badges.first().getAttribute('aria-label'));
     check('video: the native <video> fallback does not add a second badge', (await badges.count()) === 1);
     check('video: scanning the post sends nothing', calls.length === 0, calls);
 
@@ -584,7 +610,8 @@ async function main() {
     await inject(page, true);
     const badges = page.locator('.nobsdl-reddit-badge');
     check('video compact: one badge is added to a hidden-player post', (await badges.count()) === 1
-      && (await badges.first().textContent()) === '⬇ Download video', await badges.allTextContents());
+      && (await badges.first().textContent()) === ''
+      && (await badges.first().getAttribute('aria-label')) === 'Download video with NoBsDL', await badges.first().getAttribute('aria-label'));
     const box = await badges.first().boundingBox();
     check('video compact: the badge is actually visible', Boolean(box && box.width > 0 && box.height > 0), box);
     await badges.first().click();
@@ -606,7 +633,8 @@ async function main() {
     await inject(page, true);
     const badges = page.locator('.nobsdl-reddit-badge');
     check('video lazy: a player-less post gets one fallback badge', (await badges.count()) === 1
-      && (await badges.first().textContent()) === '⬇ Download video', await badges.allTextContents());
+      && (await badges.first().textContent()) === ''
+      && (await badges.first().getAttribute('aria-label')) === 'Download video with NoBsDL', await badges.first().getAttribute('aria-label'));
     await page.evaluate(() => {
       document.querySelector('shreddit-post').insertAdjacentHTML('beforeend',
         '<shreddit-aspect-ratio><shreddit-player post-id="t3_vid1234"'
@@ -629,7 +657,8 @@ async function main() {
     await inject(page, true);
     const badges = page.locator('.nobsdl-reddit-badge');
     check('video portal: a player outside a post gets one badge', (await badges.count()) === 1
-      && (await badges.first().textContent()) === '⬇ Download video', await badges.allTextContents());
+      && (await badges.first().textContent()) === ''
+      && (await badges.first().getAttribute('aria-label')) === 'Download video with NoBsDL', await badges.first().getAttribute('aria-label'));
     await badges.first().click();
     await shadow(page, '.card').first().waitFor();
     check('video portal: the badge uses the player post-id', calls[0] === '/api/video-info?url=' + encodeURIComponent('https://www.reddit.com/comments/port123') + '&intent=mp4', calls);
@@ -751,7 +780,8 @@ async function main() {
     await page.evaluate((html) => { document.querySelector('main').innerHTML = html; }, freshVideo);
     await page.waitForTimeout(650);
     check('rerender: a fresh post DOM gets the video badge again', (await badges.count()) === 1
-      && (await badges.first().textContent()) === '⬇ Download video', await badges.allTextContents());
+      && (await badges.first().textContent()) === ''
+      && (await badges.first().getAttribute('aria-label')) === 'Download video with NoBsDL', await badges.first().getAttribute('aria-label'));
     await page.evaluate(() => {
       const old = document.querySelector('shreddit-post shreddit-aspect-ratio');
       const wrap = document.createElement('div');
@@ -761,7 +791,8 @@ async function main() {
     });
     await page.waitForTimeout(650);
     check('rerender: replacing only the media host restores the badge', (await badges.count()) === 1
-      && (await badges.first().textContent()) === '⬇ Download video', await badges.allTextContents());
+      && (await badges.first().textContent()) === ''
+      && (await badges.first().getAttribute('aria-label')) === 'Download video with NoBsDL', await badges.first().getAttribute('aria-label'));
     await badges.first().click();
     await shadow(page, '.card').first().waitFor();
     check('rerender: the new badge still starts the normal lookup', calls.length === 1
@@ -856,14 +887,16 @@ async function main() {
     check('live gallery: exactly one badge', report.length === 1, report);
     check('live gallery: the badge is a real box inside the media container and topmost', badgesOk(report), report);
     check('live gallery: the badge sits on the plain block container, not the inline loader', report[0] && report[0].host === 'div', report);
-    check('live gallery: the label is "Save gallery" with the real count', (await badges.first().textContent()) === '⬇ Save gallery · 3', await badges.allTextContents());
+    check('live gallery: the label is "Save gallery" with the real count', (await badges.first().textContent()) === '3'
+      && (await badges.first().getAttribute('aria-label')) === 'Save gallery · 3 with NoBsDL'
+      && report[0] && report[0].width <= 56, report);
     const look = await badges.first().evaluate((node) => {
       const css = getComputedStyle(node);
-      return {image: css.backgroundImage, color: css.color, size: css.fontSize, weight: css.fontWeight, min: css.minHeight, radius: css.borderTopLeftRadius};
+      return {bg: css.backgroundColor, color: css.color, min: css.minHeight, radius: css.borderTopLeftRadius, hasSvg: Boolean(node.querySelector('svg'))};
     });
-    check('live gallery: the badge uses the brand gradient, white 13px/800 text and a 36px minimum',
-      /linear-gradient/.test(look.image) && look.color === 'rgb(255, 255, 255)' && look.size === '13px'
-      && look.weight === '800' && look.min === '36px' && look.radius === '10px', look);
+    check('live gallery: the badge uses a compact translucent dark-glass pill with white icon',
+      /rgba?\(15,\s*23,\s*42/.test(look.bg) && look.color === 'rgb(255, 255, 255)'
+      && look.min === '30px' && parseFloat(look.radius) >= 999 && look.hasSvg, look);
 
     await badges.first().click();
     await shadow(page, '.gallery-item').first().waitFor();
@@ -935,7 +968,7 @@ async function main() {
     check('live gallery (loader only): the badge is not on the inline loader', report[0] && report[0].host !== 'shreddit-async-loader', report);
     const box = await page.locator('.nobsdl-reddit-badge').first().boundingBox();
     const post = await page.locator('shreddit-post').first().boundingBox();
-    check('live gallery (loader only): the badge is inside the post and visible', Boolean(box && post && box.width > 40
+    check('live gallery (loader only): the badge is inside the post and visible', Boolean(box && post && box.width >= 24 && box.width <= 60 && box.height >= 24 && box.height <= 40
       && box.x >= post.x - 2 && box.y >= post.y - 2 && box.x + box.width <= post.x + post.width + 2 && box.y + box.height <= post.y + post.height + 2), {box, post});
     const top = await page.evaluate(() => {
       const badge = document.querySelector('.nobsdl-reddit-badge');
@@ -955,10 +988,12 @@ async function main() {
     await page.goto(LIVE_GALLERY_URL);
     await inject(page, true);
     const badges = page.locator('.nobsdl-reddit-badge');
-    check('gallery count: starts at the one page that is rendered', (await badges.first().textContent()) === '⬇ Save gallery · 1', await badges.allTextContents());
+    check('gallery count: starts at the one page that is rendered', (await badges.first().textContent()) === '1'
+      && (await badges.first().getAttribute('aria-label')) === 'Save gallery · 1 with NoBsDL', await badges.first().getAttribute('aria-label'));
     await page.evaluate((html) => document.querySelector('gallery-carousel').insertAdjacentHTML('beforeend', html), [2, 3, 4, 5].map(livePageNode).join(''));
-    await page.waitForFunction(() => /· 5$/.test((document.querySelector('.nobsdl-reddit-badge') || {}).textContent || ''), null, {timeout: 4000}).catch(() => {});
-    check('gallery count: the label is updated after hydration', (await badges.first().textContent()) === '⬇ Save gallery · 5', await badges.allTextContents());
+    await page.waitForFunction(() => ((document.querySelector('.nobsdl-reddit-badge') || {}).textContent || '') === '5', null, {timeout: 4000}).catch(() => {});
+    check('gallery count: the label is updated after hydration', (await badges.first().textContent()) === '5'
+      && (await badges.first().getAttribute('aria-label')) === 'Save gallery · 5 with NoBsDL', await badges.first().getAttribute('aria-label'));
     check('gallery count: still exactly one badge', (await badges.count()) === 1);
     check('gallery count: no page errors', errors.length === 0, errors);
     await context.close();
@@ -981,7 +1016,7 @@ async function main() {
     await inject(page, true);
     const report = await badgeReport(page);
     check('live image: one visible topmost badge inside the media container', report.length === 1 && badgesOk(report), report);
-    check('live image: the label is "Save image"', report[0] && report[0].text === '⬇ Save image', report);
+    check('live image: the label is "Save image"', report[0] && report[0].text === '' && report[0].ariaLabel === 'Save image with NoBsDL' && report[0].width <= 36, report);
     const downloadPromise = page.waitForEvent('download');
     await page.locator('.nobsdl-reddit-badge').first().click();
     const download = await downloadPromise;
@@ -996,25 +1031,14 @@ async function main() {
     await context.close();
   }
 
-  // L4r. RedGIFs posts (adult, behind a blur) go to NSFWDL, the adult
-  // downloader (owner 2026-10-21): one "Download on NSFWDL" badge that opens
-  // nsfwdl.com/redgifs-downloader#url=<RedGIFs link> in a new tab, and
-  // nothing is sent to NoBsDL.
+  // L4r. RedGIFs posts are skipped cleanly so NoBsDL adds no badge and never
+  // links to an adult downloader or sends the URL to NoBsDL.
   {
     const {context, page, calls, errors} = await liveSetup(browser, liveEmbedPost('redgifs'));
     await page.goto(LIVE_REDGIFS_URL);
     await inject(page, true);
     const report = await badgeReport(page);
-    check('redgifs: exactly one badge, "Download on NSFWDL"', report.length === 1 && report[0].text === '⬇ Download on NSFWDL', report);
-    check('redgifs: the badge is a real box inside the media container and topmost', badgesOk(report), report);
-    check('redgifs: the badge says it opens NSFWDL in a new tab',
-      /NSFWDL/.test(await page.locator('.nobsdl-reddit-badge').first().getAttribute('aria-label') || ''));
-    const popup = context.waitForEvent('page', {timeout: 5000}).catch(() => null);
-    await page.locator('.nobsdl-reddit-badge').first().click();
-    const tab = await popup;
-    check('redgifs: a click opens NSFWDL\'s RedGIFs page with the link prefilled',
-      tab && tab.url() === 'https://nsfwdl.com/redgifs-downloader#url=' + encodeURIComponent(REDGIFS_SOURCE), tab && tab.url());
-    check('redgifs: the Reddit tab stays where it is', page.url() === LIVE_REDGIFS_URL, page.url());
+    check('redgifs: no badge is added', report.length === 0, report);
     check('redgifs: nothing goes to NoBsDL', calls.length === 0, calls);
     check('redgifs: no page errors', errors.length === 0, errors);
     await context.close();
@@ -1050,7 +1074,7 @@ async function main() {
     await page.goto(redditUrl);
     await inject(page, true);
     const report = await badgeReport(page);
-    check('embed ' + kind + ': exactly one Video badge', report.length === 1 && report[0].text === '⬇ Download video', report);
+    check('embed ' + kind + ': exactly one Video badge', report.length === 1 && report[0].text === '' && report[0].ariaLabel === 'Download video with NoBsDL' && report[0].width <= 36, report);
     check('embed ' + kind + ': the badge is a real box inside the media container and topmost', badgesOk(report), report);
     check('embed ' + kind + ': no still-image badge is added on the thumbnail', report.length === 1);
     check('embed ' + kind + ': scanning sends nothing', calls.length === 0, calls);
@@ -1101,7 +1125,7 @@ async function main() {
     await page.goto(gifUrl);
     await inject(page, true);
     const report = await badgeReport(page);
-    check('gif: exactly one badge, labelled Save GIF', report.length === 1 && report[0].text === '⬇ Save GIF', report);
+    check('gif: exactly one badge, labelled Save GIF', report.length === 1 && report[0].text === '' && report[0].ariaLabel === 'Save GIF with NoBsDL' && report[0].width <= 36, report);
     check('gif: the badge is a real box inside the media container and topmost', badgesOk(report), report);
     check('gif: no Download video badge on a GIF post', (await page.locator('.nobsdl-reddit-badge[data-nobsdl-kind=video]').count()) === 0);
     await page.evaluate(() => { window.__gmRequests = []; });
@@ -1141,8 +1165,7 @@ async function main() {
       await page.evaluate(addMedia);
       await page.waitForTimeout(3200);
       const report = await badgeReport(page);
-      check('late media (' + wrapper + '): one NSFWDL badge once the media exists', report.length === 1 && report[0].text === '⬇ Download on NSFWDL', report);
-      check('late media (' + wrapper + '): the badge is on the media container, inside it and topmost', report[0] && report[0].host === 'div' && badgesOk(report), report);
+      check('late media (' + wrapper + '): RedGIFs stays without a badge once media exists', report.length === 0, report);
       check('late media (' + wrapper + '): no page errors', errors.length === 0, errors);
       await context.close();
     }
@@ -1156,7 +1179,7 @@ async function main() {
     await inject(page, true);
     await page.waitForTimeout(700);
     const report = await badgeReport(page);
-    check('ads: exactly one badge (the real video)', report.length === 1 && report[0].text === '⬇ Download video', report);
+    check('ads: exactly one badge (the real video)', report.length === 1 && report[0].text === '' && report[0].ariaLabel === 'Download video with NoBsDL' && report[0].width <= 36, report);
     check('ads: no badge inside an ad container', report.every((b) => !b.inAd), report);
     check('ads: the real video badge is visible, inside its media container and topmost', badgesOk(report), report);
     check('ads: the promoted post gets no badge',

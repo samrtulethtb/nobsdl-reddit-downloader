@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Downloader – Videos with Sound, Full-Size Images, Galleries (ZIP), GIFs & Comments
 // @namespace    https://nobsdl.com/
-// @version      1.2.5
+// @version      1.2.7
 // @description  Download Reddit videos with sound as MP4 or MP3, save full-size images, whole galleries as one ZIP, GIFs and comment images straight from the page, and export the comments loaded on a post to JSON, CSV or Markdown. By NoBsDL. No popups, no fake buttons.
 // @author       NoBsDL
 // @icon         https://nobsdl.com/static/images/icon-192x192.png
@@ -740,6 +740,7 @@
   const PAGE_STYLE = `
     .nobsdl-reddit-badge {
       all: initial;
+      box-sizing: border-box;
       position: absolute;
       top: 8px;
       right: 8px;
@@ -747,36 +748,69 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 5px;
-      min-height: 36px;
-      max-width: calc(100% - 16px);
-      padding: 0 13px;
-      border: 1px solid rgba(255,255,255,.55);
-      border-radius: 10px;
-      background: linear-gradient(135deg,#6862f6,#497fee);
-      box-shadow: 0 8px 26px rgba(0,0,0,.5), 0 1px 3px rgba(0,0,0,.4);
+      gap: 3px;
+      width: 30px;
+      height: 30px;
+      min-width: 30px;
+      min-height: 30px;
+      padding: 0;
+      border: 1px solid rgba(255,255,255,.26);
+      border-radius: 999px;
+      background: rgba(15,23,42,.58);
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+      box-shadow: 0 2px 8px rgba(0,0,0,.35);
       color: #fff;
-      font: 800 13px/1.2 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
-      letter-spacing: .01em;
-      white-space: nowrap;
+      opacity: .78;
       cursor: pointer;
       -webkit-tap-highlight-color: transparent;
-      transition: filter .15s ease, transform .15s ease;
+      transition: opacity .15s ease, background-color .15s ease, border-color .15s ease, transform .15s ease;
     }
-    .nobsdl-reddit-badge:hover { filter: brightness(1.16); transform: translateY(-1px); }
-    .nobsdl-reddit-badge:focus-visible { outline: 3px solid #f8b84e; outline-offset: 2px; }
-    .nobsdl-reddit-badge[disabled] { cursor: progress; opacity: .82; }
+    .nobsdl-reddit-badge[data-nobsdl-count] {
+      width: auto;
+      padding: 0 8px 0 7px;
+    }
+    .nobsdl-reddit-badge:hover {
+      opacity: 1;
+      background: rgba(15,23,42,.88);
+      border-color: rgba(255,255,255,.52);
+      transform: scale(1.06);
+    }
+    .nobsdl-reddit-badge:focus-visible { outline: 2px solid #f8b84e; outline-offset: 2px; opacity: 1; }
+    .nobsdl-reddit-badge[disabled] { cursor: progress; opacity: .88; }
+    .nobsdl-reddit-badge[data-nobsdl-state="saved"] {
+      background: rgba(22,163,74,.88);
+      border-color: rgba(255,255,255,.45);
+      opacity: 1;
+    }
+    .nobsdl-reddit-badge svg,
+    .nobsdl-reddit-badge .nobsdl-badge-count {
+      pointer-events: none;
+      flex: none;
+      display: block;
+    }
+    .nobsdl-badge-count {
+      font: 700 11px/1 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+      color: #fff;
+      font-variant-numeric: tabular-nums;
+    }
+    .nobsdl-reddit-badge[data-nobsdl-state="busy"] svg {
+      animation: nobsdl-badge-spin .85s linear infinite;
+    }
+    @keyframes nobsdl-badge-spin {
+      to { transform: rotate(360deg); }
+    }
     .nobsdl-reddit-comment-save {
       all: initial;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      min-height: 28px;
+      min-height: 24px;
       margin: 4px 0 4px 6px;
-      padding: 0 9px;
-      border: 1px solid rgba(255,255,255,.55);
-      border-radius: 7px;
-      background: linear-gradient(135deg,#6862f6,#497fee);
+      padding: 0 8px;
+      border: 1px solid rgba(255,255,255,.24);
+      border-radius: 999px;
+      background: rgba(15,23,42,.78);
       color: #fff;
       font: 700 11px/1.2 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
       white-space: nowrap;
@@ -784,11 +818,16 @@
       cursor: pointer;
       -webkit-tap-highlight-color: transparent;
     }
-    .nobsdl-reddit-comment-save:hover { filter: brightness(1.12); }
-    .nobsdl-reddit-comment-save:focus-visible { outline: 3px solid #f8b84e; outline-offset: 2px; }
+    .nobsdl-reddit-comment-save:hover { background: rgba(15,23,42,.95); border-color: rgba(255,255,255,.48); }
+    .nobsdl-reddit-comment-save:focus-visible { outline: 2px solid #f8b84e; outline-offset: 2px; }
     .nobsdl-reddit-comment-save[disabled] { cursor: progress; opacity: .75; }
+    @media (pointer: coarse) {
+      .nobsdl-reddit-badge { width: 34px; height: 34px; min-width: 34px; min-height: 34px; }
+      .nobsdl-reddit-badge[data-nobsdl-count] { width: auto; }
+    }
     @media (prefers-reduced-motion: reduce) {
       .nobsdl-reddit-badge { transition: none; }
+      .nobsdl-reddit-badge[data-nobsdl-state="busy"] svg { animation: none; }
     }
   `;
 
@@ -1021,8 +1060,87 @@
     lastFocus = null;
   }
 
+  function svgNode(tag, attrs) {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [key, value] of Object.entries(attrs || {})) {
+      if (value !== undefined && value !== null) node.setAttribute(key, String(value));
+    }
+    return node;
+  }
+
+  function badgeIcon(mode) {
+    const svg = svgNode("svg", {
+      viewBox: "0 0 24 24",
+      width: "15",
+      height: "15",
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": "2.2",
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true",
+    });
+    if (mode === "busy") {
+      svg.append(svgNode("circle", {cx: "12", cy: "12", r: "8", "stroke-dasharray": "32 18"}));
+    } else if (mode === "saved") {
+      svg.append(svgNode("path", {d: "M5 13l4.5 4.5L19 7"}));
+    } else {
+      svg.append(
+        svgNode("path", {d: "M12 4v11"}),
+        svgNode("path", {d: "M7.5 11.5L12 16l4.5-4.5"}),
+        svgNode("path", {d: "M5 19h14"})
+      );
+    }
+    return svg;
+  }
+
+  function renderBadge(badge, options) {
+    if (!badge) return;
+    const settings = options || {};
+    if (settings.label !== undefined) badge.dataset.nobsdlAction = String(settings.label || "Download");
+    if (settings.count !== undefined) {
+      const n = positiveInt(settings.count);
+      if (n) badge.dataset.nobsdlGalleryCount = String(n);
+      else delete badge.dataset.nobsdlGalleryCount;
+    }
+    const mode = settings.state === "busy" || settings.state === "saved" ? settings.state : "";
+    if (mode) badge.dataset.nobsdlState = mode;
+    else delete badge.dataset.nobsdlState;
+    const action = badge.dataset.nobsdlAction || "Download";
+    badge.title = action + " · NoBsDL";
+    badge.setAttribute("aria-label", action + " with NoBsDL");
+    const count = positiveInt(badge.dataset.nobsdlGalleryCount);
+    if (count && !mode) {
+      badge.dataset.nobsdlCount = String(count);
+      badge.replaceChildren(badgeIcon("download"), el("span", {class: "nobsdl-badge-count", text: String(count)}));
+    } else {
+      delete badge.dataset.nobsdlCount;
+      badge.replaceChildren(badgeIcon(mode || "download"));
+    }
+  }
+
+  function flashBadgeSaved(badge) {
+    if (!badge) return;
+    renderBadge(badge, {state: "saved"});
+    setTimeout(() => {
+      if (badge.isConnected && !badge.disabled) renderBadge(badge, {state: ""});
+    }, 2500);
+  }
+
   function setButtonBusy(button, busy, label) {
     if (!button) return;
+    if (button.classList && button.classList.contains("nobsdl-reddit-badge")) {
+      if (busy) {
+        button.disabled = true;
+        button.setAttribute("aria-busy", "true");
+        renderBadge(button, {state: "busy"});
+      } else {
+        button.disabled = false;
+        button.removeAttribute("aria-busy");
+        renderBadge(button, {state: ""});
+      }
+      return;
+    }
     if (busy) {
       if (!button.dataset.nobsdlLabel) button.dataset.nobsdlLabel = button.textContent || "";
       button.disabled = true;
@@ -1036,18 +1154,16 @@
   }
 
   const BADGE_SELECTOR = ".nobsdl-reddit-badge";
-  const MIN_BADGE_WIDTH = 40;
+  const MIN_BADGE_SIZE = 20;
   const BADGE_EDGE_TOLERANCE = 2;
 
-  function createBadge(label, onClick, kind) {
+  function createBadge(label, onClick, kind, count) {
     const button = el("button", {
       class: "nobsdl-reddit-badge",
       type: "button",
-      text: label,
-      title: "Download with NoBsDL",
-      "aria-label": label + " with NoBsDL",
     });
     button.dataset.nobsdlKind = kind || "";
+    renderBadge(button, {label, count});
     button.style.position = "absolute";
     button.style.top = "8px";
     button.style.right = "8px";
@@ -1065,10 +1181,12 @@
     return button;
   }
 
-  function setBadgeLabel(badge, label) {
-    if (!badge || badge.disabled || badge.textContent === label) return;
-    badge.textContent = label;
-    badge.setAttribute("aria-label", label + " with NoBsDL");
+  function setBadgeLabel(badge, label, count) {
+    if (!badge || badge.disabled) return;
+    const n = positiveInt(count);
+    const countKey = n ? String(n) : "";
+    if (badge.dataset.nobsdlAction === label && (badge.dataset.nobsdlGalleryCount || "") === countKey) return;
+    renderBadge(badge, {label, count: n || 0});
   }
 
   function badgeHasBox(badge) {
@@ -1101,7 +1219,7 @@
   function badgeSitsInsideHost(badge, host) {
     if (!badge.getClientRects().length) return false;
     const box = badge.getBoundingClientRect();
-    if (box.width <= MIN_BADGE_WIDTH) return false;
+    if (box.width < MIN_BADGE_SIZE || box.height < MIN_BADGE_SIZE) return false;
     const area = host.getBoundingClientRect();
     const slack = BADGE_EDGE_TOLERANCE;
     return box.left >= area.left - slack && box.top >= area.top - slack
@@ -1111,7 +1229,7 @@
   // Mounts one badge on the first candidate host where it really shows up
   // inside that host. Returns the new badge, or null when a live badge already
   // exists in any candidate (no duplicates) or nothing suitable was found.
-  function mountBadge(candidates, label, onClick, kind) {
+  function mountBadge(candidates, label, onClick, kind, count) {
     const hosts = [];
     for (const host of candidates || []) {
       if (host && host.nodeType === 1 && !hosts.includes(host)) hosts.push(host);
@@ -1122,7 +1240,7 @@
     }
     for (const host of hosts) {
       if (!hostCanHoldBadge(host)) continue;
-      const badge = createBadge(label, onClick, kind);
+      const badge = createBadge(label, onClick, kind, count);
       const previousPosition = host.style.position;
       let positioned = false;
       try {
@@ -1883,7 +2001,7 @@
 
   function galleryLabel(count) {
     const n = Math.max(0, Math.floor(Number(count) || 0));
-    return "⬇ Save gallery" + (n ? " · " + n : "");
+    return "Save gallery" + (n ? " · " + n : "");
   }
 
   function nearestComment(node) {
@@ -1939,11 +2057,12 @@
 
   function processGallery(gallery) {
     if (!gallery || inAd(gallery)) return;
-    const label = galleryLabel(galleryPageCount(gallery));
+    const count = galleryPageCount(gallery);
+    const label = galleryLabel(count);
     const known = galleryBadges.get(gallery);
     if (known) {
       if (known.isConnected && badgeHasBox(known)) {
-        setBadgeLabel(known, label);
+        setBadgeLabel(known, label, count);
         return;
       }
       known.remove();
@@ -1974,7 +2093,8 @@
           items,
         });
       },
-      "gallery"
+      "gallery",
+      count
     );
     if (badge) {
       galleryBadges.set(gallery, badge);
@@ -1990,7 +2110,7 @@
       if (existing) {
         galleryBadges.set(gallery, existing);
         badgeGalleries.set(existing, gallery);
-        setBadgeLabel(existing, label);
+        setBadgeLabel(existing, label, count);
         return;
       }
     }
@@ -2088,7 +2208,7 @@
       clearStaleVideoBadges(host, context.url);
       if (videoBadgeExists(host)) return null;
     }
-    const badge = mountBadge(candidates, "⬇ Download video", () => openVideoPanel(context), "video");
+    const badge = mountBadge(candidates, "Download video", () => openVideoPanel(context), "video");
     if (badge) {
       badge.dataset.nobsdlPost = context.url;
       if (badge.parentElement && badge.parentElement !== post) badge.parentElement.dataset.nobsdlReddit = "video";
@@ -2107,15 +2227,7 @@
 
   // Link posts that embed a RedGIFs or Streamable video. Reddit renders them
   // as shreddit-embed (sometimes behind a blur) and has no player of its own.
-  // RedGIFs is adult content: NSFWDL (https://nsfwdl.com, the adult video
-  // downloader) handles it, not NoBsDL (owner 2026-10-21). Its downloader
-  // pages read #url=<link> on load and start that link themselves.
-  const NSFWDL_REDGIFS_PAGE = "https://nsfwdl.com/redgifs-downloader";
-
-  function nsfwdlUrlFor(source) {
-    return NSFWDL_REDGIFS_PAGE + "#url=" + encodeURIComponent(source);
-  }
-
+  // RedGIFs posts are skipped here so NoBsDL stays focused on non-adult media.
   function isRedgifsSource(source) {
     return /^https:\/\/www\.redgifs\.com\/watch\//.test(String(source || ""));
   }
@@ -2127,17 +2239,6 @@
     if (isRedgifsSource(source)) {
       dropFallbackBadge(post);
       pruneDeadBadges(post);
-      if (post.querySelector(BADGE_SELECTOR)) return;
-      const scope = videoScopeFor(post);
-      if (scope && scope !== post && scope.querySelector(BADGE_SELECTOR)) return;
-      const badge = mountBadge(videoHostCandidates(post, post), "⬇ Download on NSFWDL", () => {
-        // A new tab only because the user clicked; nothing opens on its own.
-        window.open(nsfwdlUrlFor(source), "_blank", "noopener,noreferrer");
-      }, "nsfwdl");
-      if (badge) {
-        badge.title = "Opens NSFWDL (adult video downloader) in a new tab";
-        badge.setAttribute("aria-label", "Download this RedGIFs video on NSFWDL (opens a new tab)");
-      }
       return;
     }
     const context = withEmbedSource(postContextFor(post, {allowPage: true}));
@@ -2195,7 +2296,7 @@
     if (!context) return;
 
     const title = postTitleFor(post) || cleanPostTitle(img.getAttribute("alt") || "");
-    const badge = mountBadge(mediaHostCandidates(post, img, [img.parentElement]), "⬇ Save image", (button) => {
+    const badge = mountBadge(mediaHostCandidates(post, img, [img.parentElement]), "Save image", (button) => {
       const current = bestImageVariant(img.getAttribute("src"), img.getAttribute("srcset"), document.baseURI);
       const parsed = parseRedditImageUrl(isRedditImageUrl(current) ? current : src);
       if (!parsed) {
@@ -2208,10 +2309,9 @@
         {button, quiet: false}
       ).then((result) => {
         if (result.ok) {
-          button.textContent = "✓ Saved";
-          setTimeout(() => { if (button.isConnected) button.textContent = "⬇ Save image"; }, 3000);
+          flashBadgeSaved(button);
         } else {
-          button.textContent = "⬇ Save image";
+          renderBadge(button, {state: ""});
         }
       });
     }, "image");
@@ -2237,7 +2337,7 @@
     const context = postContextFor(post, {allowPage: true});
     if (!context) return;
     const title = postTitleFor(post) || "Reddit GIF";
-    const badge = mountBadge(mediaHostCandidates(post, post, []), "⬇ Save GIF", (button) => {
+    const badge = mountBadge(mediaHostCandidates(post, post, []), "Save GIF", (button) => {
       saveImageItem(
         {title, postUrl: context.url},
         // Original GIFs can be tens of MB: allow more time than a photo.
@@ -2245,10 +2345,9 @@
         {button, quiet: false}
       ).then((result) => {
         if (result.ok) {
-          button.textContent = "✓ Saved";
-          setTimeout(() => { if (button.isConnected) button.textContent = "⬇ Save GIF"; }, 3000);
+          flashBadgeSaved(button);
         } else {
-          button.textContent = "⬇ Save GIF";
+          renderBadge(button, {state: ""});
         }
       });
     }, "gif");
