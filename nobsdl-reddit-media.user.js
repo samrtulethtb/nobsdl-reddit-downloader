@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Downloader – Videos with Sound, Full-Size Images, Galleries (ZIP), GIFs & Comments
 // @namespace    https://nobsdl.com/
-// @version      1.2.7
+// @version      1.2.8
 // @description  Download Reddit videos with sound as MP4 or MP3, save full-size images, whole galleries as one ZIP, GIFs and comment images straight from the page, and export the comments loaded on a post to JSON, CSV or Markdown. By NoBsDL. No popups, no fake buttons.
 // @author       NoBsDL
 // @icon         https://nobsdl.com/static/images/icon-192x192.png
@@ -14,6 +14,9 @@
 // @exclude      *://embed.reddit.com/*
 // @grant        GM_xmlhttpRequest
 // @grant        GM.xmlHttpRequest
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_registerMenuCommand
 // @connect      nobsdl.com
 // @connect      i.redd.it
 // @connect      preview.redd.it
@@ -37,6 +40,9 @@
 // - Comment export: runs locally and sends nothing. It reads only the comments
 //   already loaded in the page, builds JSON, CSV or Markdown in your browser
 //   and saves it as a file. It never loads more comments and uses no network.
+// - Optional feature toggles (videos / images / galleries / comments) are stored
+//   locally in your userscript manager (GM_getValue / GM_setValue), never in
+//   page storage or cookies, and are never sent anywhere.
 // - No analytics, no cookies, no stored history, no requests while scrolling.
 //   Only Reddit-hosted images are handled; external image hosts are left alone.
 (function () {
@@ -53,6 +59,44 @@
   const POST_SELECTOR = "shreddit-post, [data-testid='post-container']";
   const VIDEO_PLAYER_SELECTOR = "shreddit-player, shreddit-player-2, shreddit-video-player";
   const VIDEO_BADGE_SELECTOR = ".nobsdl-reddit-badge[data-nobsdl-kind='video']";
+  const PREF_KEY = "nobsdl_reddit_prefs_v1";
+  const DEFAULT_PREFS = Object.freeze({
+    videos: true,
+    images: true,
+    galleries: true,
+    comments: true,
+  });
+
+  function normalizePreferences(raw) {
+    let data = raw;
+    if (typeof data === "string") {
+      try { data = JSON.parse(data); } catch (_) { data = null; }
+    }
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      return Object.assign({}, DEFAULT_PREFS);
+    }
+    return {
+      videos: data.videos !== false,
+      images: data.images !== false,
+      galleries: data.galleries !== false,
+      comments: data.comments !== false,
+    };
+  }
+
+  function readStoredPreferences() {
+    try {
+      if (typeof GM_getValue === "function") return normalizePreferences(GM_getValue(PREF_KEY, null));
+    } catch (_) { /* not granted */ }
+    return Object.assign({}, DEFAULT_PREFS);
+  }
+
+  function writeStoredPreferences(next) {
+    try {
+      if (typeof GM_setValue === "function") GM_setValue(PREF_KEY, JSON.stringify(next));
+    } catch (_) { /* not granted */ }
+  }
+
+  let prefs = Object.assign({}, DEFAULT_PREFS);
 
   // ── Small presentation helpers ─────────────────────────────────────────
   function positiveNumber(value) {
@@ -744,7 +788,7 @@
       position: absolute;
       top: 8px;
       right: 8px;
-      z-index: 2147483000;
+      z-index: 15;
       display: inline-flex;
       align-items: center;
       justify-content: center;
@@ -864,6 +908,16 @@
     .body { padding: 14px 16px; overflow-y: auto; overscroll-behavior: contain; }
     .foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 16px; border-top: 1px solid rgba(148,163,184,.16); font-size: 11px; font-weight: 600; color: #94a3b8; }
     .foot a, .note a, .error a { color: #a5b4fc; }
+    .foot-btn { all: initial; display: inline-flex; align-items: center; min-height: 26px; padding: 0 9px; border: 1px solid rgba(148,163,184,.28); border-radius: 8px; background: transparent; color: #cbd5e1; font: 700 11px/1 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; cursor: pointer; }
+    .foot-btn:hover { background: rgba(148,163,184,.14); color: #f8fafc; }
+    .foot-btn:focus-visible { outline: 3px solid #f8b84e; outline-offset: 2px; }
+    .pref-list { display: flex; flex-direction: column; gap: 8px; }
+    .pref-row { display: flex; align-items: flex-start; gap: 11px; padding: 11px 12px; border: 1px solid rgba(148,163,184,.2); border-radius: 12px; background: rgba(30,41,59,.45); cursor: pointer; }
+    .pref-row:hover { border-color: rgba(148,163,184,.4); background: rgba(30,41,59,.7); }
+    .pref-row input[type=checkbox] { flex: none; width: 18px; height: 18px; margin: 2px 0 0; accent-color: #6862f6; cursor: pointer; }
+    .pref-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .pref-copy strong { font-size: 13px; color: #f8fafc; }
+    .pref-copy span { font-size: 11.5px; font-weight: 500; color: #94a3b8; }
     .section + .section { margin-top: 16px; }
     .section h4 { margin: 0 0 8px; font-size: 10.5px; font-weight: 850; letter-spacing: .09em; text-transform: uppercase; color: #94a3b8; }
     .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
@@ -1167,7 +1221,7 @@
     button.style.position = "absolute";
     button.style.top = "8px";
     button.style.right = "8px";
-    button.style.zIndex = "2147483000";
+    button.style.zIndex = "15";
     // Reddit's cards and players react to pointer/mouse/touch presses, not
     // only to clicks; keep every press on the badge to the badge.
     for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "touchstart", "touchend", "auxclick"]) {
@@ -1242,17 +1296,25 @@
       if (!hostCanHoldBadge(host)) continue;
       const badge = createBadge(label, onClick, kind, count);
       const previousPosition = host.style.position;
+      const previousIsolation = host.style.isolation;
       let positioned = false;
+      let isolated = false;
       try {
-        if (window.getComputedStyle(host).position === "static") {
+        const computed = window.getComputedStyle(host);
+        if (computed.position === "static") {
           host.style.position = "relative";
           positioned = true;
+        }
+        if (computed.isolation === "auto") {
+          host.style.isolation = "isolate";
+          isolated = true;
         }
       } catch (_) { /* optional */ }
       host.append(badge);
       if (badgeSitsInsideHost(badge, host)) return badge;
       badge.remove();
       if (positioned) host.style.position = previousPosition;
+      if (isolated) host.style.isolation = previousIsolation;
     }
     return null;
   }
@@ -1542,6 +1604,7 @@
       // No "Open post on NoBsDL" link: the NoBsDL site saves Reddit videos only.
       foot: [
         el("span", {text: "Images come from Reddit's image host; galleries are packed into one ZIP."}),
+        settingsButton(),
       ],
     });
     state.open = true;
@@ -1575,12 +1638,128 @@
     state.open = true;
   }
 
+  function settingsButton() {
+    return el("button", {
+      class: "foot-btn",
+      type: "button",
+      "data-action": "settings",
+      text: "Settings",
+      onclick: openSettingsPanel,
+    });
+  }
+
+  function applyPreferences(next, options) {
+    prefs = normalizePreferences(next);
+    if (!options || options.persist !== false) writeStoredPreferences(prefs);
+
+    if (!prefs.videos) {
+      document.querySelectorAll(".nobsdl-reddit-badge[data-nobsdl-kind='video']").forEach((node) => node.remove());
+      document.querySelectorAll("[data-nobsdl-reddit='video']").forEach((node) => { delete node.dataset.nobsdlReddit; });
+    }
+    if (!prefs.images) {
+      document.querySelectorAll(".nobsdl-reddit-badge[data-nobsdl-kind='image'], .nobsdl-reddit-badge[data-nobsdl-kind='gif'], .nobsdl-reddit-comment-save").forEach((node) => node.remove());
+      document.querySelectorAll("[data-nobsdl-reddit='image'], [data-nobsdl-reddit='gif'], [data-nobsdl-reddit='comment']").forEach((node) => { delete node.dataset.nobsdlReddit; });
+    }
+    if (!prefs.galleries) {
+      document.querySelectorAll(".nobsdl-reddit-badge[data-nobsdl-kind='gallery']").forEach((node) => node.remove());
+      document.querySelectorAll("[data-nobsdl-reddit='gallery']").forEach((node) => { delete node.dataset.nobsdlReddit; });
+    }
+    try { commentExport.setEnabled(prefs.comments); } catch (_) { /* media features keep working */ }
+    if (prefs.videos || prefs.images || prefs.galleries) scan();
+  }
+
+  function openSettingsPanel() {
+    const items = [
+      ["videos", "Videos (MP4 / MP3)", "Download button on Reddit videos and supported embeds"],
+      ["images", "Images, GIFs & comment images", "Save icon on single images, GIFs and comment images"],
+      ["galleries", "Galleries (ZIP)", "Save button on multi-image gallery posts"],
+      ["comments", "Export comments", "Floating button to export loaded comments (JSON, CSV, Markdown)"],
+    ];
+    const inputs = {};
+    const list = el("div", {class: "pref-list"});
+    for (const [key, label, desc] of items) {
+      const input = el("input", {
+        type: "checkbox",
+        "data-pref": key,
+      });
+      input.checked = Boolean(prefs[key]);
+      input.addEventListener("change", () => {
+        const next = Object.assign({}, prefs);
+        next[key] = input.checked;
+        applyPreferences(next);
+      });
+      inputs[key] = input;
+      list.append(el("label", {class: "pref-row"}, [
+        input,
+        el("span", {class: "pref-copy"}, [
+          el("strong", {text: label}),
+          el("span", {text: desc}),
+        ]),
+      ]));
+    }
+    const syncInputs = () => {
+      for (const [key] of items) inputs[key].checked = Boolean(prefs[key]);
+    };
+    const videosOnly = el("button", {
+      class: "btn",
+      type: "button",
+      "data-preset": "videos-only",
+      text: "Videos only",
+      onclick: () => {
+        applyPreferences({videos: true, images: false, galleries: false, comments: false});
+        syncInputs();
+        toast("Videos only enabled.", "ok");
+      },
+    });
+    const enableAll = el("button", {
+      class: "btn btn-ghost",
+      type: "button",
+      "data-preset": "all",
+      text: "Enable all",
+      onclick: () => {
+        applyPreferences(DEFAULT_PREFS);
+        syncInputs();
+        toast("All features enabled.", "ok");
+      },
+    });
+    const done = el("button", {
+      class: "btn btn-ghost",
+      type: "button",
+      text: "Done",
+      onclick: closePanel,
+    });
+    panelShell({
+      kind: "settings",
+      title: "NoBsDL Reddit settings",
+      sub: "Choose which buttons appear on Reddit",
+      body: [list, el("div", {class: "row"}, [videosOnly, enableAll, done])],
+      foot: [el("span", {text: "Saved locally in your userscript manager. Changes apply right away."})],
+    });
+    state.open = true;
+  }
+
+  function registerMenuCommands() {
+    try {
+      if (typeof GM_registerMenuCommand !== "function") return;
+      GM_registerMenuCommand("Settings…", () => openSettingsPanel());
+      GM_registerMenuCommand("Videos only (hide images, galleries & comments)", () => {
+        applyPreferences({videos: true, images: false, galleries: false, comments: false});
+        toast("Videos only enabled — images, galleries and comment export hidden.", "ok");
+      });
+      GM_registerMenuCommand("Enable all features", () => {
+        applyPreferences(DEFAULT_PREFS);
+        toast("All NoBsDL Reddit features enabled.", "ok");
+      });
+    } catch (_) { /* not granted */ }
+  }
+
   function videoFooter(context) {
     return [
       el("span", {text: "MP4 video and audio are prepared by NoBsDL."}),
       // The NoBsDL Reddit page cannot list formats for an embedded
       // RedGIFs/Streamable video, so no link is offered for those.
       context.sourceUrl ? null : externalLink(openOnNoBsdlUrl(context.postUrl), "Open post on NoBsDL ↗", ""),
+      settingsButton(),
     ].filter(Boolean);
   }
 
@@ -2010,6 +2189,7 @@
 
   function isContentImage(img, src) {
     if (!img || nearestComment(img)) return false;
+    if (img.closest("dialog, [role='dialog'], faceplate-dialog, shreddit-media-lightbox")) return false;
     if (img.closest(VIDEO_PLAYER_SELECTOR)) return false;
     if (galleryRootFor(img)) return false;
     const post = img.closest(POST_SELECTOR);
@@ -2958,6 +3138,7 @@
     let ui = null;
     let panelOpen = false;
     let booted = false;
+    let enabled = true;
     let lastPost = null;
     let lastCount = 0;
     let lastComments = [];
@@ -3170,6 +3351,10 @@
     // download); the idle scan only counts, so a long thread is not re-read
     // in full every second.
     function refresh(full) {
+      if (!enabled) {
+        hideUi();
+        return;
+      }
       if (!document.body) return;
       const route = parsePostUrl(location.href, "https://www.reddit.com");
       if (!route) {
@@ -3217,8 +3402,15 @@
       setInterval(tick, SCAN_INTERVAL_MS);
     }
 
+    function setEnabled(value) {
+      enabled = value !== false;
+      if (!enabled) hideUi();
+      else if (booted) tick();
+    }
+
     return {
       boot,
+      setEnabled,
       HOST_ID,
       SCAN_INTERVAL_MS,
       FORMATS,
@@ -3279,19 +3471,28 @@
       lastHref = location.href;
       if (state.open && !state.busy && panelBelongsElsewhere()) closePanel();
     }
-    document.querySelectorAll(GALLERY_SELECTOR).forEach(processGallery);
-    document.querySelectorAll("shreddit-post[content-href], [data-testid='post-container'][content-href]").forEach(processGifPost);
-    document.querySelectorAll("shreddit-post[content-href], [data-testid='post-container'][content-href]").forEach(processEmbedPost);
-    document.querySelectorAll(VIDEO_PLAYER_SELECTOR).forEach(processVideo);
-    document.querySelectorAll("shreddit-post[post-type='video'], [data-testid='post-container'][post-type='video']").forEach(processVideoPostFallback);
-    document.querySelectorAll("shreddit-post video, [data-testid='post-container'] video").forEach(processNativeVideo);
-    document.querySelectorAll("shreddit-post img, [data-testid='post-container'] img").forEach(processImage);
-    document.querySelectorAll("shreddit-comment, [data-testid='comment']").forEach(processCommentMedia);
+    if (prefs.galleries) {
+      document.querySelectorAll(GALLERY_SELECTOR).forEach(processGallery);
+    }
+    if (prefs.images) {
+      document.querySelectorAll("shreddit-post[content-href], [data-testid='post-container'][content-href]").forEach(processGifPost);
+    }
+    if (prefs.videos) {
+      document.querySelectorAll("shreddit-post[content-href], [data-testid='post-container'][content-href]").forEach(processEmbedPost);
+      document.querySelectorAll(VIDEO_PLAYER_SELECTOR).forEach(processVideo);
+      document.querySelectorAll("shreddit-post[post-type='video'], [data-testid='post-container'][post-type='video']").forEach(processVideoPostFallback);
+      document.querySelectorAll("shreddit-post video, [data-testid='post-container'] video").forEach(processNativeVideo);
+    }
+    if (prefs.images) {
+      document.querySelectorAll("shreddit-post img, [data-testid='post-container'] img").forEach(processImage);
+      document.querySelectorAll("shreddit-comment, [data-testid='comment']").forEach(processCommentMedia);
+    }
   }
 
   // ── Boot ───────────────────────────────────────────────────────────────
   function boot() {
     if (window.top !== window.self) return;
+    prefs = readStoredPreferences();
     ensurePageStyle();
     ensureRoot();
     scan();
@@ -3326,13 +3527,20 @@
     });
     // Comment export has its own UI and scan; a failure there must never stop
     // the media features above.
-    try { commentExport.boot(); } catch (_) { /* media features keep working */ }
+    try {
+      commentExport.setEnabled(prefs.comments);
+      commentExport.boot();
+    } catch (_) { /* media features keep working */ }
+    registerMenuCommands();
   }
 
   const api = {
     commentExport,
     NOBSDL_ORIGIN,
     IMAGE_HOSTS,
+    PREF_KEY,
+    DEFAULT_PREFS,
+    normalizePreferences,
     parseRedditPostUrl,
     postUrlFromId,
     parseRedditImageUrl,

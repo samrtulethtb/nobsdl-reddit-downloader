@@ -1,4 +1,4 @@
-// Browser-level verification for nobsdl-reddit-media.user.js.
+// Browser-level verification for tools/userscript/reddit/nobsdl-reddit-media.user.js.
 // Every Reddit page, Reddit image host and NoBsDL API answer is fulfilled in
 // process; no public site or NoBsDL endpoint is contacted. GM_xmlhttpRequest is
 // provided by a small test polyfill on top of the intercepted network.
@@ -14,7 +14,7 @@ const path = require('path');
 const playwright = require('playwright');
 
 const ROOT = path.join(__dirname, '..');
-const SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'nobsdl-reddit-media.user.js'), 'utf8');
+const SCRIPT = fs.readFileSync(path.join(ROOT, 'nobsdl-reddit-media.user.js'), 'utf8');
 const MB = 1024 * 1024;
 const NOBSDL = 'https://nobsdl.com';
 let passed = 0;
@@ -32,6 +32,17 @@ const CORS = {'access-control-allow-origin': '*'};
 // exposes responseHeaders, like a real userscript manager does.
 const GM_POLYFILL = `
   window.__gmRequests = [];
+  window.__gmStore = {};
+  window.__gmMenu = [];
+  window.GM_getValue = function (key, fallback) {
+    return Object.prototype.hasOwnProperty.call(window.__gmStore, key) ? window.__gmStore[key] : fallback;
+  };
+  window.GM_setValue = function (key, value) {
+    window.__gmStore[key] = value;
+  };
+  window.GM_registerMenuCommand = function (label, fn) {
+    window.__gmMenu.push({label, fn});
+  };
   window.GM_xmlhttpRequest = function (opts) {
     window.__gmRequests.push(opts.url);
     fetch(opts.url, {method: opts.method || 'GET', headers: opts.headers || {}})
@@ -1246,6 +1257,137 @@ async function main() {
     check('video save: the Reddit tab is not navigated', rig.page.url() === VIDEO_URL, rig.page.url());
     check('video save: no page errors', rig.errors.length === 0, rig.errors);
     await rig.context.close();
+  }
+
+  // L8. Lightbox / z-index isolation: feed badges must stay under fullscreen
+  // lightboxes, never mount on images inside dialogs/lightboxes, and still sit
+  // above an in-post blur overlay.
+  {
+    const body = LIVE_STYLE
+      + '<main>'
+      + '<shreddit-post id="feed-img" permalink="/r/nobsdl_test/comments/lb12345/feed_img/" post-type="image" post-title="Feed Image">'
+      + '<div slot="post-media-container"><shreddit-blurred-container>'
+      + '<img src="https://i.redd.it/feedlb.jpg" width="640" height="360" alt="Feed img">'
+      + '<div class="blur-overlay">18+</div>'
+      + '</shreddit-blurred-container></div></shreddit-post>'
+      + '<shreddit-post id="dlg-img" permalink="/r/nobsdl_test/comments/lb67890/dlg_img/" post-type="image" post-title="Dialog Image">'
+      + '<shreddit-media-lightbox><img src="https://i.redd.it/dialoglb.jpg" width="640" height="360" alt="Lightbox img"></shreddit-media-lightbox>'
+      + '</shreddit-post>'
+      + '<div id="feed-lightbox" style="position:fixed;inset:0;z-index:100;background:rgba(0,0,0,.85);display:none;"></div>'
+      + '</main>' + ATTACH_SHADOWS;
+    const {context, page, errors} = await setup(browser, {body});
+    await page.goto('https://www.reddit.com/r/nobsdl_test/comments/lb12345/feed_img/');
+    await inject(page, true);
+    check('lightbox: feed image gets a badge, dialog/lightbox image does not',
+      (await page.locator('#feed-img .nobsdl-reddit-badge').count()) === 1
+      && (await page.locator('#dlg-img .nobsdl-reddit-badge').count()) === 0);
+    const hitWithoutLightbox = await page.evaluate(() => {
+      const b = document.querySelector('#feed-img .nobsdl-reddit-badge');
+      const r = b.getBoundingClientRect();
+      const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return Boolean(top && (top === b || b.contains(top)));
+    });
+    check('lightbox: badge still sits above an in-post blur overlay (z-index 10)', hitWithoutLightbox);
+    const hitWithLightbox = await page.evaluate(() => {
+      const lb = document.getElementById('feed-lightbox');
+      lb.style.display = 'block';
+      const b = document.querySelector('#feed-img .nobsdl-reddit-badge');
+      const r = b.getBoundingClientRect();
+      const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return top ? top.id : null;
+    });
+    check('lightbox: fullscreen lightbox (z-index 100) covers feed badge', hitWithLightbox === 'feed-lightbox', hitWithLightbox);
+    check('lightbox: no page errors', errors.length === 0, errors);
+    await context.close();
+  }
+
+  // L9. Feature toggles & Videos-only mode: menu commands + Settings panel
+  // update live badges and comment export immediately and persist in GM storage.
+  {
+    const body = '<main>'
+      + videoPost()
+      + imagePost()
+      + '<shreddit-post permalink="/r/nobsdl_test/comments/gf99999/gif_post/" post-type="image" post-title="Gif Post"'
+      + ' content-href="https://i.redd.it/anim99.gif">'
+      + '<div slot="post-media-container"><img src="https://i.redd.it/anim99.gif" width="640" height="360" alt="Gif"></div>'
+      + '</shreddit-post>'
+      + galleryPost()
+      + '<shreddit-comment thingid="t1_c1" postid="t3_vid1234" author="alice" depth="0">'
+      + '<div id="t1_c1-comment-rtjson-content"><p>Hello comment</p>'
+      + '<img src="https://i.redd.it/cmt99.jpg" width="120" height="120" alt="cmt"></div>'
+      + '</shreddit-comment>'
+      + '</main>';
+    const {context, page, errors} = await setup(browser, {body});
+    await page.goto(VIDEO_URL);
+    await inject(page, true);
+    await page.waitForTimeout(300);
+
+    const menuLabels = await page.evaluate(() => window.__gmMenu.map((item) => item.label));
+    check('settings: 3 manager menu commands registered',
+      menuLabels.length === 3
+      && menuLabels[0].startsWith('Settings')
+      && /Videos only/.test(menuLabels[1])
+      && /Enable all/.test(menuLabels[2]), menuLabels);
+
+    const counts = () => page.evaluate(() => {
+      const ceHost = document.getElementById('nobsdl-reddit-comment-export-root');
+      const ceBtn = ceHost && ceHost.shadowRoot && ceHost.shadowRoot.querySelector('.rce-button');
+      return {
+        video: document.querySelectorAll('.nobsdl-reddit-badge[data-nobsdl-kind="video"]').length,
+        image: document.querySelectorAll('.nobsdl-reddit-badge[data-nobsdl-kind="image"]').length,
+        gif: document.querySelectorAll('.nobsdl-reddit-badge[data-nobsdl-kind="gif"]').length,
+        gallery: document.querySelectorAll('.nobsdl-reddit-badge[data-nobsdl-kind="gallery"]').length,
+        commentImg: document.querySelectorAll('.nobsdl-reddit-comment-save').length,
+        commentExportHidden: ceBtn ? ceBtn.hidden : true,
+      };
+    });
+
+    const initial = await counts();
+    check('settings: all features start visible',
+      initial.video === 1 && initial.image === 1 && initial.gif === 1
+      && initial.gallery === 1 && initial.commentImg === 1 && initial.commentExportHidden === false, initial);
+
+    await page.evaluate(() => window.__gmMenu[0].fn());
+    await shadow(page, '.pref-list').waitFor();
+    const allChecked = await shadow(page, 'input[data-pref]').evaluateAll((els) => els.length === 4 && els.every((el) => el.checked));
+    check('settings: modal opens with 4 checked toggles', allChecked);
+
+    // Disable images only -> image, GIF, and comment-image buttons vanish immediately
+    await shadow(page, 'input[data-pref="images"]').click();
+    await page.waitForTimeout(100);
+    const noImages = await counts();
+    const storedAfterImages = await page.evaluate(() => JSON.parse(window.__gmStore.nobsdl_reddit_prefs_v1 || '{}'));
+    check('settings: unchecking images removes image, gif, and comment-image buttons immediately',
+      noImages.video === 1 && noImages.image === 0 && noImages.gif === 0
+      && noImages.gallery === 1 && noImages.commentImg === 0 && noImages.commentExportHidden === false
+      && storedAfterImages.images === false, {noImages, storedAfterImages});
+
+    // Click "Videos only" preset -> only video badge remains
+    await shadow(page, 'button[data-preset="videos-only"]').click();
+    await page.waitForTimeout(150);
+    const videosOnly = await counts();
+    check('settings: Videos only hides images, GIFs, galleries, comment images, and comment export',
+      videosOnly.video === 1 && videosOnly.image === 0 && videosOnly.gif === 0
+      && videosOnly.gallery === 0 && videosOnly.commentImg === 0 && videosOnly.commentExportHidden === true, videosOnly);
+
+    // Trigger a DOM mutation scan and verify disabled features stay off
+    await page.evaluate(() => { const d = document.createElement('div'); document.body.append(d); d.remove(); });
+    await page.waitForTimeout(450);
+    const afterRescan = await counts();
+    check('settings: Videos only persists across rescans',
+      afterRescan.video === 1 && afterRescan.image === 0 && afterRescan.gif === 0
+      && afterRescan.gallery === 0 && afterRescan.commentImg === 0 && afterRescan.commentExportHidden === true, afterRescan);
+
+    // Click "Enable all" -> everything returns without reload
+    await shadow(page, 'button[data-preset="all"]').click();
+    await page.waitForTimeout(300);
+    const restored = await counts();
+    check('settings: Enable all restores every feature without reloading',
+      restored.video === 1 && restored.image === 1 && restored.gif === 1
+      && restored.gallery === 1 && restored.commentImg === 1 && restored.commentExportHidden === false, restored);
+
+    check('settings: no page errors', errors.length === 0, errors);
+    await context.close();
   }
 
   await browser.close();

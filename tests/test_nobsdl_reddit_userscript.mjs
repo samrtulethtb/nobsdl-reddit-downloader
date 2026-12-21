@@ -32,6 +32,9 @@ const {
   parseResponseHeaders,
   openOnNoBsdlUrl,
   IMAGE_HOSTS,
+  PREF_KEY,
+  DEFAULT_PREFS,
+  normalizePreferences,
 } = require(SCRIPT.pathname);
 
 const post = (href) => parseRedditPostUrl(href);
@@ -41,7 +44,7 @@ test("metadata is least-privilege and Reddit-only", () => {
   const matches = [...header.matchAll(/^\/\/ @match\s+(\S+)$/gm)].map((m) => m[1]);
   assert.deepEqual(matches, ["*://reddit.com/*", "*://*.reddit.com/*", "*://redd.it/*"]);
   assert.deepEqual([...header.matchAll(/^\/\/ @exclude\s+(\S+)$/gm)].map((m) => m[1]), ["*://embed.reddit.com/*"]);
-  assert.deepEqual([...header.matchAll(/^\/\/ @grant\s+(\S+)$/gm)].map((m) => m[1]).sort(), ["GM.xmlHttpRequest", "GM_xmlhttpRequest"]);
+  assert.deepEqual([...header.matchAll(/^\/\/ @grant\s+(\S+)$/gm)].map((m) => m[1]).sort(), ["GM.xmlHttpRequest", "GM_getValue", "GM_registerMenuCommand", "GM_setValue", "GM_xmlhttpRequest"]);
   assert.deepEqual([...header.matchAll(/^\/\/ @connect\s+(\S+)$/gm)].map((m) => m[1]).sort(), ["i.redd.it", "nobsdl.com", "preview.redd.it"]);
   assert.deepEqual(IMAGE_HOSTS, ["i.redd.it", "preview.redd.it"]);
   assert.match(header, /^\/\/ @noframes$/m);
@@ -401,4 +404,21 @@ test("header and fallback links stay explicit", () => {
     "https://nobsdl.com/reddit-downloader?url=https%3A%2F%2Fwww.reddit.com%2Fr%2Fpics%2Fcomments%2F1x9kry0%2Fmerlin"
   );
   assert.equal(openOnNoBsdlUrl("https://example.com/nope"), "https://nobsdl.com/reddit-downloader");
+});
+
+test("feature preferences normalize safely with all features enabled by default", () => {
+  assert.equal(PREF_KEY, "nobsdl_reddit_prefs_v1");
+  assert.deepEqual(DEFAULT_PREFS, {videos: true, images: true, galleries: true, comments: true});
+  assert.deepEqual(normalizePreferences(null), DEFAULT_PREFS);
+  assert.deepEqual(normalizePreferences("not json"), DEFAULT_PREFS);
+  assert.deepEqual(normalizePreferences([]), DEFAULT_PREFS);
+  assert.deepEqual(normalizePreferences({images: false}), {videos: true, images: false, galleries: true, comments: true});
+  assert.deepEqual(
+    normalizePreferences(JSON.stringify({videos: true, images: false, galleries: false, comments: false})),
+    {videos: true, images: false, galleries: false, comments: false}
+  );
+  assert.deepEqual(
+    normalizePreferences({videos: 0, images: false, galleries: "yes", comments: null}),
+    {videos: true, images: false, galleries: true, comments: true}
+  );
 });

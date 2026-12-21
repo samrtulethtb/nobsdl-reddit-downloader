@@ -1,5 +1,5 @@
 // Unit tests for the comment-export section of the merged userscript
-// nobsdl-reddit-media.user.js. Pure functions only; the
+// tools/userscript/reddit/nobsdl-reddit-media.user.js. Pure functions only; the
 // browser behaviour is covered by tests/test_nobsdl_reddit_comment_export_browser.js.
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
@@ -148,7 +148,7 @@ test("merged metadata announces comment export and keeps the media permissions",
   assert.deepEqual([...header.matchAll(/^\/\/ @namespace\s+(.*)$/gm)].map((m) => m[1]), ["https://nobsdl.com/"]);
   // The comment export adds no grant and no connect host of its own; the
   // only extra grants are the manager download function used for video files.
-  assert.deepEqual([...header.matchAll(/^\/\/ @grant\s+(\S+)$/gm)].map((m) => m[1]).sort(), ["GM.xmlHttpRequest", "GM_xmlhttpRequest"]);
+  assert.deepEqual([...header.matchAll(/^\/\/ @grant\s+(\S+)$/gm)].map((m) => m[1]).sort(), ["GM.xmlHttpRequest", "GM_getValue", "GM_registerMenuCommand", "GM_setValue", "GM_xmlhttpRequest"]);
   assert.deepEqual([...header.matchAll(/^\/\/ @connect\s+(\S+)$/gm)].map((m) => m[1]).sort(), ["i.redd.it", "nobsdl.com", "preview.redd.it"]);
   // The "what this script sends" header states that comment export sends nothing.
   const preamble = source.slice(0, source.indexOf("(function () {"));
