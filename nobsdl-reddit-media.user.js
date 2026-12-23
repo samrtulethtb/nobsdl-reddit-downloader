@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Downloader – Videos with Sound, Full-Size Images, Galleries (ZIP), GIFs & Comments
 // @namespace    https://nobsdl.com/
-// @version      1.2.8
+// @version      1.3.0
 // @description  Download Reddit videos with sound as MP4 or MP3, save full-size images, whole galleries as one ZIP, GIFs and comment images straight from the page, and export the comments loaded on a post to JSON, CSV or Markdown. By NoBsDL. No popups, no fake buttons.
 // @author       NoBsDL
 // @icon         https://nobsdl.com/static/images/icon-192x192.png
@@ -40,7 +40,8 @@
 // - Comment export: runs locally and sends nothing. It reads only the comments
 //   already loaded in the page, builds JSON, CSV or Markdown in your browser
 //   and saves it as a file. It never loads more comments and uses no network.
-// - Optional feature toggles (videos / images / galleries / comments) are stored
+// - Optional feature toggles (videos / images / galleries / comments) and
+//   the button size (small icons, or large buttons with text) are stored
 //   locally in your userscript manager (GM_getValue / GM_setValue), never in
 //   page storage or cookies, and are never sent anywhere.
 // - No analytics, no cookies, no stored history, no requests while scrolling.
@@ -65,6 +66,7 @@
     images: true,
     galleries: true,
     comments: true,
+    large: false,
   });
 
   function normalizePreferences(raw) {
@@ -80,6 +82,7 @@
       images: data.images !== false,
       galleries: data.galleries !== false,
       comments: data.comments !== false,
+      large: data.large === true,
     };
   }
 
@@ -827,6 +830,27 @@
       border-color: rgba(255,255,255,.45);
       opacity: 1;
     }
+    .nobsdl-reddit-badge[data-nobsdl-large] {
+      gap: 6px;
+      width: auto;
+      max-width: calc(100% - 16px);
+      height: 36px;
+      padding: 0 13px 0 11px;
+      border-color: rgba(255,255,255,.55);
+      background: linear-gradient(135deg,#6862f6,#497fee);
+      box-shadow: 0 6px 18px rgba(0,0,0,.45);
+      opacity: 1;
+    }
+    .nobsdl-reddit-badge[data-nobsdl-large]:hover { filter: brightness(1.12); transform: none; }
+    .nobsdl-reddit-badge[data-nobsdl-large][data-nobsdl-state="saved"] { background: rgb(22,163,74); }
+    .nobsdl-badge-text {
+      overflow: hidden;
+      font: 800 13px/1.2 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+      color: #fff;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      pointer-events: none;
+    }
     .nobsdl-reddit-badge svg,
     .nobsdl-reddit-badge .nobsdl-badge-count {
       pointer-events: none;
@@ -868,6 +892,7 @@
     @media (pointer: coarse) {
       .nobsdl-reddit-badge { width: 34px; height: 34px; min-width: 34px; min-height: 34px; }
       .nobsdl-reddit-badge[data-nobsdl-count] { width: auto; }
+      .nobsdl-reddit-badge[data-nobsdl-large] { width: auto; height: 40px; }
     }
     @media (prefers-reduced-motion: reduce) {
       .nobsdl-reddit-badge { transition: none; }
@@ -1148,6 +1173,21 @@
     return svg;
   }
 
+  // A large button needs room for its text; on smaller media the icon stays.
+  // A hidden host (no size yet) keeps what it has until a later scan.
+  function largeFits(badge) {
+    if (!prefs.large || !badge.parentElement) return false;
+    const box = badge.parentElement.getBoundingClientRect();
+    if (!box.width || !box.height) return Boolean(badge.dataset.nobsdlLarge);
+    return box.width >= 190 && box.height >= 60;
+  }
+
+  function sizeBadges() {
+    document.querySelectorAll(BADGE_SELECTOR).forEach((badge) => {
+      if (Boolean(badge.dataset.nobsdlLarge) !== largeFits(badge)) renderBadge(badge, {state: badge.dataset.nobsdlState});
+    });
+  }
+
   function renderBadge(badge, options) {
     if (!badge) return;
     const settings = options || {};
@@ -1163,6 +1203,14 @@
     const action = badge.dataset.nobsdlAction || "Download";
     badge.title = action + " · NoBsDL";
     badge.setAttribute("aria-label", action + " with NoBsDL");
+    if (largeFits(badge)) {
+      // The gallery's label already carries its count.
+      badge.dataset.nobsdlLarge = "1";
+      delete badge.dataset.nobsdlCount;
+      badge.replaceChildren(badgeIcon(mode || "download"), el("span", {class: "nobsdl-badge-text", text: mode === "saved" ? "Saved" : action}));
+      return;
+    }
+    delete badge.dataset.nobsdlLarge;
     const count = positiveInt(badge.dataset.nobsdlGalleryCount);
     if (count && !mode) {
       badge.dataset.nobsdlCount = String(count);
@@ -1311,7 +1359,10 @@
         }
       } catch (_) { /* optional */ }
       host.append(badge);
-      if (badgeSitsInsideHost(badge, host)) return badge;
+      if (badgeSitsInsideHost(badge, host)) {
+        if (prefs.large) renderBadge(badge);
+        return badge;
+      }
       badge.remove();
       if (positioned) host.style.position = previousPosition;
       if (isolated) host.style.isolation = previousIsolation;
@@ -1648,6 +1699,9 @@
     });
   }
 
+  // Set while the settings panel exists: a menu command updates its boxes too.
+  let syncPrefInputs = () => {};
+
   function applyPreferences(next, options) {
     prefs = normalizePreferences(next);
     if (!options || options.persist !== false) writeStoredPreferences(prefs);
@@ -1665,6 +1719,9 @@
       document.querySelectorAll("[data-nobsdl-reddit='gallery']").forEach((node) => { delete node.dataset.nobsdlReddit; });
     }
     try { commentExport.setEnabled(prefs.comments); } catch (_) { /* media features keep working */ }
+    // Large or small: redraw the buttons that are already on the page.
+    sizeBadges();
+    syncPrefInputs();
     if (prefs.videos || prefs.images || prefs.galleries) scan();
   }
 
@@ -1674,6 +1731,7 @@
       ["images", "Images, GIFs & comment images", "Save icon on single images, GIFs and comment images"],
       ["galleries", "Galleries (ZIP)", "Save button on multi-image gallery posts"],
       ["comments", "Export comments", "Floating button to export loaded comments (JSON, CSV, Markdown)"],
+      ["large", "Large buttons", "Bigger buttons with text on posts, instead of small icons, where they fit"],
     ];
     const inputs = {};
     const list = el("div", {class: "pref-list"});
@@ -1700,13 +1758,14 @@
     const syncInputs = () => {
       for (const [key] of items) inputs[key].checked = Boolean(prefs[key]);
     };
+    syncPrefInputs = syncInputs;
     const videosOnly = el("button", {
       class: "btn",
       type: "button",
       "data-preset": "videos-only",
       text: "Videos only",
       onclick: () => {
-        applyPreferences({videos: true, images: false, galleries: false, comments: false});
+        applyPreferences({videos: true, images: false, galleries: false, comments: false, large: prefs.large});
         syncInputs();
         toast("Videos only enabled.", "ok");
       },
@@ -1717,7 +1776,7 @@
       "data-preset": "all",
       text: "Enable all",
       onclick: () => {
-        applyPreferences(DEFAULT_PREFS);
+        applyPreferences(Object.assign({}, DEFAULT_PREFS, {large: prefs.large}));
         syncInputs();
         toast("All features enabled.", "ok");
       },
@@ -1743,11 +1802,15 @@
       if (typeof GM_registerMenuCommand !== "function") return;
       GM_registerMenuCommand("Settings…", () => openSettingsPanel());
       GM_registerMenuCommand("Videos only (hide images, galleries & comments)", () => {
-        applyPreferences({videos: true, images: false, galleries: false, comments: false});
+        applyPreferences({videos: true, images: false, galleries: false, comments: false, large: prefs.large});
         toast("Videos only enabled — images, galleries and comment export hidden.", "ok");
       });
+      GM_registerMenuCommand("Large / small buttons", () => {
+        applyPreferences(Object.assign({}, prefs, {large: !prefs.large}));
+        toast(prefs.large ? "Large buttons on." : "Small icons on.", "ok");
+      });
       GM_registerMenuCommand("Enable all features", () => {
-        applyPreferences(DEFAULT_PREFS);
+        applyPreferences(Object.assign({}, DEFAULT_PREFS, {large: prefs.large}));
         toast("All NoBsDL Reddit features enabled.", "ok");
       });
     } catch (_) { /* not granted */ }
@@ -3487,6 +3550,7 @@
       document.querySelectorAll("shreddit-post img, [data-testid='post-container'] img").forEach(processImage);
       document.querySelectorAll("shreddit-comment, [data-testid='comment']").forEach(processCommentMedia);
     }
+    if (prefs.large) sizeBadges();
   }
 
   // ── Boot ───────────────────────────────────────────────────────────────

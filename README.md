@@ -62,7 +62,7 @@ together so it can be installed and reviewed on its own.
 | Gallery (`gallery-carousel` with `page-N` images) | `⬇ Save gallery · N` badge | Opens a panel listing every Reddit-hosted page found; Save saves one image, Save all (.zip) downloads one local ZIP | `i.redd.it` / `preview.redd.it` only |
 | Video post (`shreddit-player`, `shreddit-player-2`, `shreddit-video-player`, or a native `<video>` in a video post) | `⬇ Download video` badge | Opens the NoBsDL format panel and runs the async download flow | `nobsdl.com` only after the panel is opened |
 | Link post embedding a Streamable video (`content-href` is `https://streamable.com/<id>`) | `⬇ Download video` badge | Same panel; the external URL (not the Reddit post URL) is what NoBsDL is asked about | `nobsdl.com` only after the panel is opened |
-| Link post embedding a RedGIFs video (`content-href` is `https://www.redgifs.com/watch/<id>` or `/ifr/<id>`) | `⬇ Download on NSFWDL` badge | Opens `https://nsfwdl.com/redgifs-downloader#url=<RedGIFs link>` in a new tab, only on click. NSFWDL is the adult video downloader; its page reads the link and starts it | Nothing from the script; the new tab loads nsfwdl.com |
+| Link post embedding a RedGIFs video (`content-href` is `https://www.redgifs.com/watch/<id>` or `/ifr/<id>`) | None (skipped) | NoBsDL does not handle RedGIFs posts; no badge is added and nothing is sent to NoBsDL | Nothing |
 | GIF post (`content-href` is an `i.redd.it/….gif`) | `⬇ Save GIF` badge | Saves the original `.gif` | `i.redd.it` only |
 | Comment image (Reddit-hosted image link or embedded image in `shreddit-comment`) | Inline `⬇ Save image` button | Saves that comment image | `i.redd.it` / `preview.redd.it` only |
 
@@ -160,11 +160,6 @@ removed comments are exported as Reddit displays them, with `is_deleted` /
 
 ## 1.2.3 changes
 
-- RedGIFs posts get **Download on NSFWDL** instead of the NoBsDL panel (owner
-  decision, 2026-10-21): NSFWDL (`nsfwdl.com`) is the adult video downloader.
-  The click opens `nsfwdl.com/redgifs-downloader#url=<RedGIFs link>` in a new
-  tab; that page fills in the link and starts it. Checked live in Firefox and
-  Chrome. Streamable posts still use NoBsDL.
 - Video files are downloaded by the browser itself again, like images, so the
   browser's "always ask where to save" setting applies to both. `GM_download`
   (1.2.0-1.2.2) saved videos without asking even when the browser is set to

@@ -408,17 +408,19 @@ test("header and fallback links stay explicit", () => {
 
 test("feature preferences normalize safely with all features enabled by default", () => {
   assert.equal(PREF_KEY, "nobsdl_reddit_prefs_v1");
-  assert.deepEqual(DEFAULT_PREFS, {videos: true, images: true, galleries: true, comments: true});
+  assert.deepEqual(DEFAULT_PREFS, {videos: true, images: true, galleries: true, comments: true, large: false});
+  assert.deepEqual(normalizePreferences({large: true}).large, true);
+  assert.deepEqual(normalizePreferences({large: "yes"}).large, false);
   assert.deepEqual(normalizePreferences(null), DEFAULT_PREFS);
   assert.deepEqual(normalizePreferences("not json"), DEFAULT_PREFS);
   assert.deepEqual(normalizePreferences([]), DEFAULT_PREFS);
-  assert.deepEqual(normalizePreferences({images: false}), {videos: true, images: false, galleries: true, comments: true});
+  assert.deepEqual(normalizePreferences({images: false}), {videos: true, images: false, galleries: true, comments: true, large: false});
   assert.deepEqual(
     normalizePreferences(JSON.stringify({videos: true, images: false, galleries: false, comments: false})),
-    {videos: true, images: false, galleries: false, comments: false}
+    {videos: true, images: false, galleries: false, comments: false, large: false}
   );
   assert.deepEqual(
     normalizePreferences({videos: 0, images: false, galleries: "yes", comments: null}),
-    {videos: true, images: false, galleries: true, comments: true}
+    {videos: true, images: false, galleries: true, comments: true, large: false}
   );
 });

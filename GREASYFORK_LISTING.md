@@ -48,7 +48,8 @@ pile of "allow multiple downloads?" prompts.
 - 📊 **Live progress you can trust.** Queue → Download → Process → Ready, with a
   real percentage and speed, not a fake timer bar.
 - 🧭 **Stays out of your way.** Buttons sit on the media only; promoted posts
-  and ads never get one. Works in feeds and on post pages.
+  and ads never get one. Works in feeds and on post pages. Small icons by
+  default; **Large buttons** and **Videos only** are in Settings.
 - 🏠 **No third-party download sites.** Video goes through NoBsDL's own service.
   **No popups. No forced redirects. No fake download buttons.**
 
@@ -80,8 +81,8 @@ with its requests; otherwise use **Open post on NoBsDL** in the video panel.
 - **Videos:** when you open the video panel, only that post's public link goes
   to nobsdl.com to list the formats and prepare the file.
 - **Comment export** makes no request at all.
-- No analytics, ads or tracking code. The script stores nothing: no cookies,
-  no local storage, no history.
+- No analytics, ads or tracking code. It stores only your settings, in
+  your userscript manager: no cookies, no local storage, no history.
 - Readable, unminified source (MIT).
 
 ### Good to know
@@ -90,9 +91,7 @@ with its requests; otherwise use **Open post on NoBsDL** in the video panel.
   (`old.reddit.com`) is not supported.
 - Reddit galleries hold up to 20 images; the ZIP has as many as the post shows.
 - Posts that link a **Streamable** video download through NoBsDL like Reddit
-  videos. Posts that link a **RedGIFs** clip get a **Download on NSFWDL**
-  button instead; it opens that clip on nsfwdl.com (our adult video
-  downloader) in a new tab, only when you click it.
+  videos. **RedGIFs** posts are not supported and get no button.
 - Private, deleted or quarantined content that Reddit doesn't show you can't be
   saved.
 - Download only media you are allowed to save.

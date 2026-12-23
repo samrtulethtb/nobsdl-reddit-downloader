@@ -1323,11 +1323,12 @@ async function main() {
     await page.waitForTimeout(300);
 
     const menuLabels = await page.evaluate(() => window.__gmMenu.map((item) => item.label));
-    check('settings: 3 manager menu commands registered',
-      menuLabels.length === 3
+    check('settings: 4 manager menu commands registered',
+      menuLabels.length === 4
       && menuLabels[0].startsWith('Settings')
       && /Videos only/.test(menuLabels[1])
-      && /Enable all/.test(menuLabels[2]), menuLabels);
+      && /Large \/ small/.test(menuLabels[2])
+      && /Enable all/.test(menuLabels[3]), menuLabels);
 
     const counts = () => page.evaluate(() => {
       const ceHost = document.getElementById('nobsdl-reddit-comment-export-root');
@@ -1349,8 +1350,8 @@ async function main() {
 
     await page.evaluate(() => window.__gmMenu[0].fn());
     await shadow(page, '.pref-list').waitFor();
-    const allChecked = await shadow(page, 'input[data-pref]').evaluateAll((els) => els.length === 4 && els.every((el) => el.checked));
-    check('settings: modal opens with 4 checked toggles', allChecked);
+    const allChecked = await shadow(page, 'input[data-pref]').evaluateAll((els) => els.length === 5 && els.every((el) => el.checked === (el.dataset.pref !== 'large')));
+    check('settings: modal opens with every feature on and large buttons off', allChecked);
 
     // Disable images only -> image, GIF, and comment-image buttons vanish immediately
     await shadow(page, 'input[data-pref="images"]').click();
@@ -1386,8 +1387,56 @@ async function main() {
       restored.video === 1 && restored.image === 1 && restored.gif === 1
       && restored.gallery === 1 && restored.commentImg === 1 && restored.commentExportHidden === false, restored);
 
+    // Large buttons: redrawn in place, kept by the presets, still inside the media.
+    const badges = () => page.evaluate(() => Array.from(document.querySelectorAll('.nobsdl-reddit-badge')).map((n) => {
+      const b = n.getBoundingClientRect();
+      const h = n.parentElement.getBoundingClientRect();
+      return {text: n.textContent, w: b.width, h: b.height, inside: b.left >= h.left - 2 && b.right <= h.right + 2 && b.top >= h.top - 2 && b.bottom <= h.bottom + 2};
+    }));
+    const smallOnes = await badges();
+    check('small icons are the default', smallOnes.length === 4 && smallOnes.every((b) => b.h === 30 && !/[A-Za-z]/.test(b.text)), smallOnes);
+    await shadow(page, 'input[data-pref="large"]').click();
+    const largeOnes = await badges();
+    check('large buttons: every button on the page gets its text at once', largeOnes.length === 4
+      && largeOnes.every((b) => b.h === 36 && b.w > 80 && b.inside) && ['Download video', 'Save image', 'Save GIF'].every((t) => largeOnes.some((b) => b.text === t))
+      && largeOnes.some((b) => b.text.startsWith('Save gallery')), largeOnes);
+    await shadow(page, 'button[data-preset="videos-only"]').click();
+    await shadow(page, 'button[data-preset="all"]').click();
+    await page.waitForTimeout(300);
+    const kept = await badges();
+    check('large buttons survive both presets and new buttons', kept.length === 4 && kept.every((b) => b.h === 36), kept);
+    check('large buttons are stored', await page.evaluate(() => JSON.parse(window.__gmStore.nobsdl_reddit_prefs_v1).large === true));
+    check('the settings box follows', await shadow(page, 'input[data-pref="large"]').isChecked());
+    await page.evaluate(() => window.__gmMenu[2].fn());
+    check('the settings box follows the menu command too', !(await shadow(page, 'input[data-pref="large"]').isChecked()));
+    const smallAgain = await badges();
+    check('the menu command goes back to small icons', smallAgain.length === 4 && smallAgain.every((b) => b.h === 30), smallAgain);
+
     check('settings: no page errors', errors.length === 0, errors);
     await context.close();
+  }
+
+  // Large buttons on media too small for them: the icon stays, once.
+  for (const [w, h] of [[220, 40], [75, 200]]) {
+    const body = `<main><shreddit-post post-type="image" content-href="https://i.redd.it/tinygif12345.gif" permalink="/r/test/comments/tiny1/x/" style="display:block"><div slot="post-media-container" style="display:block;width:${w}px;height:${h}px"><img src="https://i.redd.it/tinygif12345.gif" style="display:block;width:${w}px;height:${h}px"></div></shreddit-post></main>`;
+    const seen = [];
+    for (const large of [false, true]) {
+      const {context, page} = await setup(browser, {body});
+      await page.goto(VIDEO_URL);
+      await inject(page, true);
+      await page.waitForTimeout(300);
+      if (large) {
+        await page.evaluate(() => window.__gmMenu[2].fn());
+        await page.evaluate(() => { document.querySelectorAll('.nobsdl-reddit-badge').forEach((n) => n.remove()); document.body.append(document.createElement('i')); });
+        await page.waitForTimeout(700);
+      }
+      seen.push(await page.evaluate(() => Array.from(document.querySelectorAll('.nobsdl-reddit-badge')).map((n) => {
+        const b = n.getBoundingClientRect(); const p = n.parentElement.getBoundingClientRect();
+        return {w: b.width, h: b.height, text: n.textContent, inside: b.bottom <= p.bottom + 2 && b.left >= p.left - 2};
+      })));
+      await context.close();
+    }
+    check(`large buttons on ${w}x${h} media: same icon as without them`, seen[0].length === 1 && JSON.stringify(seen[0]) === JSON.stringify(seen[1]) && seen[1][0].inside, seen);
   }
 
   await browser.close();
